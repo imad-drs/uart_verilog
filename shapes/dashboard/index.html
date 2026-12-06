@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shape recognizer</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --line: #e2e2de; --text: #1b1b1b; --muted: #6b6b66;
+    --accent: #1f5fbf; --accent-soft: #dbe6f6; --ok: #1e7b45; --bad: #b3261e; --warn: #9a6700;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+           padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .conn { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #bbb; }
+  .dot.on { background: var(--ok); }
+  .dot.err { background: var(--bad); }
+  select, button { font: inherit; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+  button { cursor: pointer; }
+  button:hover { border-color: #b9b9b4; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px 20px 40px; display: grid; gap: 16px;
+         grid-template-columns: 1fr 1fr; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+  .card h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .wide { grid-column: 1 / -1; }
+  .msg { padding: 8px 12px; border-radius: 6px; background: #fdf3dc; color: var(--warn); }
+  .msg.bad { background: #fbe3e1; color: var(--bad); }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+
+  /* board status strip */
+  .status { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+  .status div b { font-weight: 600; }
+  .pass { color: var(--ok); } .fail { color: var(--bad); }
+
+  /* result */
+  .shape { font-size: 56px; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 4px 0 16px; }
+  .bars .row { display: grid; grid-template-columns: 80px 1fr 64px; gap: 10px; align-items: center; margin: 6px 0; }
+  .track { height: 14px; background: #efefec; border-radius: 3px; overflow: hidden; }
+  .fill { height: 100%; background: #c8c8c3; width: 0; transition: width .25s; }
+  .fill.win { background: var(--accent); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .truth { margin-top: 16px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .truth button.sel { background: var(--accent-soft); border-color: var(--accent); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #e7f3ec; color: var(--ok); }
+  .badge.no { background: #fbe3e1; color: var(--bad); }
+
+  /* trace */
+  canvas { width: 100%; display: block; background: #fbfbfa; border: 1px solid var(--line); border-radius: 6px; }
+  #path { aspect-ratio: 1.6; }
+  #axes { height: 120px; margin-top: 8px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; background: var(--c); }
+
+  /* speed */
+  .speed .row { display: grid; grid-template-columns: 150px 1fr 80px 80px; gap: 10px; align-items: center; margin: 8px 0; }
+  .speed .head { color: var(--muted); font-size: 12px; }
+  .big { font-size: 22px; font-weight: 600; }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #f3f3f0; }
+  tr.cur { background: var(--accent-soft) !important; }
+  .scroll { max-height: 360px; overflow: auto; }
+  .cm td, .cm th { text-align: center; }
+  .cm td.diag { font-weight: 600; color: var(--ok); }
+  .cm td.off { color: var(--bad); }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } .speed .row { grid-template-columns: 100px 1fr 64px 64px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Air-drawn shape recognizer · Zybo</h1>
+  <div class="conn">
+    <span class="dot" id="dot"></span><span id="connText">Not connected</span>
+    <select id="ports"></select>
+    <button id="connBtn" class="primary">Connect</button>
+  </div>
+</header>
+
+<main>
+  <div class="card wide" id="errBox" style="display:none"><div class="msg bad" id="errText"></div></div>
+
+  <section class="card wide">
+    <h2>Board</h2>
+    <div class="status" id="boot"></div>
+  </section>
+
+  <section class="card">
+    <h2><span id="resTitle">Last gesture</span><a href="#" id="backLive" class="small" style="display:none">back to live</a></h2>
+    <div id="resEmpty" class="muted">Press the Nucleo button and draw a shape.</div>
+    <div id="res" style="display:none">
+      <div class="shape" id="shape"></div>
+      <div class="sub" id="resSub"></div>
+      <div class="bars" id="bars"></div>
+      <div class="truth"><span class="muted">What did you draw?</span><span id="truthBtns"></span></div>
+    </div>
+    <div id="warn" class="msg" style="display:none; margin-top:12px"></div>
+  </section>
+
+  <section class="card">
+    <h2><span>Pen movement</span>
+      <span class="small" style="text-transform:none;letter-spacing:0;font-weight:400">
+        axes <select id="pair">
+          <option value="5,4">gz, gy</option><option value="5,3">gz, gx</option>
+          <option value="3,4">gx, gy</option><option value="4,3">gy, gx</option>
+          <option value="4,5">gy, gz</option><option value="3,5">gx, gz</option>
+        </select>
+        <label><input type="checkbox" id="flipX"> flip x</label>
+        <label><input type="checkbox" id="flipY"> flip y</label>
+      </span>
+    </h2>
+    <canvas id="path"></canvas>
+    <canvas id="axes"></canvas>
+    <div class="legend small" id="legend"></div>
+    <div class="small muted" id="traceNote" style="margin-top:6px">Path = pen rotation: gz (turn left/right) across, gy (tilt up/down) up. It is the gyro added up over the 2 s, a sketch, not an exact position. The 6 lines below are the raw sensor values.</div>
+  </section>
+
+  <section class="card speed">
+    <h2>Speed, one inference</h2>
+    <div class="row head"><span></span><span></span><span class="num">last</span><span class="num">average</span></div>
+    <div id="speedRows"></div>
+    <div style="margin-top:14px; display:flex; gap:32px; flex-wrap:wrap">
+      <div><div class="big" id="spTotal">-</div><div class="small muted">FPGA (with AXI) vs ARM</div></div>
+      <div><div class="big" id="spCompute">-</div><div class="small muted">FPGA compute only vs ARM</div></div>
+      <div><div class="big" id="spStm">-</div><div class="small muted">FPGA (with AXI) vs STM32</div></div>
+    </div>
+    <div class="small muted" id="benchNote" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card">
+    <h2><span>Accuracy</span><button id="clearBtn" class="small">Clear history</button></h2>
+    <div><span class="big" id="accAll">-</span> <span class="muted" id="accCount"></span></div>
+    <div class="bars" id="accRows" style="margin-top:8px"></div>
+    <div class="small muted" style="margin:14px 0 6px">Rows: what you drew. Columns: what the board said.</div>
+    <table class="cm" id="cm"></table>
+  </section>
+
+  <section class="card wide">
+    <h2><span>History</span><span class="small" id="histCount" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>#</th><th>Time</th><th>Board said</th><th>You drew</th><th>Margin</th><th>FPGA µs</th><th>Compute µs</th><th>ARM µs</th><th>ARM agrees</th></tr></thead>
+        <tbody id="hist"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+const SHAPES = ["circle", "square", "triangle", "zigzag"];
+const STM32_US = 533.4;   // measured once on the Nucleo F446RE: 96,014 cycles at 180 MHz, -O2, self test 8/8
+const AXIS_NAMES = ["ax", "ay", "az", "gx", "gy", "gz"];
+const AXIS_COLORS = ["#c9c9c4", "#b4b4ae", "#9d9d97", "#1f5fbf", "#d07a1f", "#2e8b57"];
+const $ = id => document.getElementById(id);
+const fmt = (x, d = 1) => (x == null || isNaN(x)) ? "-" : x.toFixed(d);
+
+let S = { connected: false, port: null, error: "", boot: {}, history: [] };
+let live = [];          // samples of the gesture being drawn
+let viewId = null;      // history id shown in the result card (null = latest)
+
+// ---------- connection ----------
+async function loadPorts() {
+  const r = await fetch("/api/ports").then(r => r.json()).catch(() => ({ ports: [] }));
+  const sel = $("ports"); sel.innerHTML = "";
+  const list = [...new Set([r.default, ...r.ports].filter(Boolean))];
+  for (const p of list) sel.add(new Option(p, p));
+  if (S.port) sel.value = S.port;
+}
+$("connBtn").onclick = () => {
+  if (S.connected) fetch("/api/disconnect");
+  else fetch("/api/connect?port=" + encodeURIComponent($("ports").value));
+};
+function renderConn() {
+  $("dot").className = "dot" + (S.connected ? " on" : S.error ? " err" : "");
+  $("connText").textContent = S.connected ? (S.demo ? "Demo data (no board)" : "Connected to " + S.port) : "Not connected";
+  $("connBtn").textContent = S.connected ? "Disconnect" : "Connect";
+  $("connBtn").className = S.connected ? "" : "primary";
+  $("errBox").style.display = S.error ? "" : "none";
+  $("errText").textContent = S.error || "";
+}
+
+// ---------- board status ----------
+function renderBoot() {
+  const b = S.boot || {};
+  if (!b.seen) {
+    $("boot").innerHTML = '<span class="muted">The board prints its status when the program starts. Load the program (run_zybo.tcl) while this page is open to see it.</span>';
+    return;
+  }
+  const tests = b.tests || [], okN = tests.filter(t => t.ok).length;
+  const st = b.self_test ? `<b class="${b.self_test === "PASSED" ? "pass" : "fail"}">${okN}/${tests.length} ${b.self_test}</b>` : '<span class="muted">running…</span>';
+  $("boot").innerHTML = `
+    <div>Started <b>${b.seen}</b></div>
+    <div>Accelerator ${b.acc_id ? `<b class="${b.acc_ok ? "pass" : "fail"}">${b.acc_id} ${b.acc_ok ? "OK" : "WRONG"}</b>` : "-"}</div>
+    <div>Weights ${b.weights ? `<b>${b.weights} bytes</b>` : "-"}</div>
+    <div>Self test ${st}</div>
+    <div>Benchmark (1000 runs) ${b.bench_arm ? `<b>ARM ${fmt(b.bench_arm)} · FPGA ${fmt(b.bench_fpga)} · compute ${fmt(b.bench_compute)} µs</b>` : "-"}</div>
+    <div>${b.ready ? '<b class="pass">Ready</b>' : '<span class="muted">not ready</span>'}</div>`;
+}
+
+// ---------- result card ----------
+function current() {
+  if (viewId != null) return S.history.find(g => g.id === viewId);
+  return S.history[S.history.length - 1];
+}
+function renderResult() {
+  const g = current();
+  $("backLive").style.display = viewId != null ? "" : "none";
+  $("resTitle").textContent = viewId != null ? "Gesture #" + viewId : "Last gesture";
+  $("resEmpty").style.display = g ? "none" : "";
+  $("res").style.display = g ? "" : "none";
+  if (!g) return;
+  $("shape").textContent = g.shape;
+  $("resSub").innerHTML = `#${g.id} · ${g.time} · from ${g.src} · margin ${g.margin} · ` +
+    (g.agree ? '<span class="badge">ARM agrees</span>' : '<span class="badge no">ARM disagrees</span>');
+  const sc = g.scores || {}, vals = SHAPES.map(s => sc[s] ?? 0);
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = (hi - lo) || 1;
+  $("bars").innerHTML = SHAPES.map((s, i) => `
+    <div class="row"><span>${s}</span>
+      <div class="track"><div class="fill ${s === g.shape ? "win" : ""}" style="width:${4 + 96 * (vals[i] - lo) / span}%"></div></div>
+      <span class="num">${vals[i]}</span></div>`).join("");
+  $("truthBtns").innerHTML = SHAPES.map(s =>
+    `<button class="${g.truth === s ? "sel" : ""}" data-s="${s}">${s}</button>`).join(" ");
+  for (const b of $("truthBtns").querySelectorAll("button"))
+    b.onclick = () => fetch(`/api/truth?id=${g.id}&shape=${g.truth === b.dataset.s ? "" : b.dataset.s}`);
+}
+$("backLive").onclick = e => { e.preventDefault(); viewId = null; renderAll(); };
+
+// ---------- pen trace ----------
+function sizeCanvas(c) {
+  const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
+  const ctx = c.getContext("2d"); ctx.setTransform(d, 0, 0, d, 0, 0);
+  return [ctx, r.width, r.height];
+}
+function drawTrace(samples, liveMode) {
+  const [ctx, W, H] = sizeCanvas($("path"));
+  const [ix, iy] = $("pair").value.split(",").map(Number);
+  const fx = $("flipX").checked ? -1 : 1, fy = $("flipY").checked ? -1 : 1;
+  ctx.clearRect(0, 0, W, H);
+  if (!samples || samples.length < 2) {
+    ctx.fillStyle = "#8a8a85"; ctx.font = "13px system-ui"; ctx.textAlign = "center";
+    ctx.fillText(liveMode ? "Waiting for the pen…" : "No movement data for this gesture", W / 2, H / 2);
+    drawAxes([]); return;
+  }
+  // x = yaw (gz), y = pitch (gy): add up the rotation rates to get angles.
+  // Offset removed with the mean of the whole gesture once it is done (closes the shape nicely),
+  // and with the first 3 samples while it is still being drawn.
+  const n0 = liveMode ? Math.min(3, samples.length) : samples.length;
+  const bx = samples.slice(0, n0).reduce((a, s) => a + s[ix], 0) / n0;
+  const by = samples.slice(0, n0).reduce((a, s) => a + s[iy], 0) / n0;
+  let x = 0, y = 0; const pts = [[0, 0]];
+  for (const s of samples) { x += fx * (s[ix] - bx); y += fy * (s[iy] - by); pts.push([x, y]); }
+  if (!liveMode) {                               // light smoothing: average of 5 neighbours
+    const sm = pts.map((_, i) => { const w = pts.slice(Math.max(0, i - 2), i + 3);
+      return [w.reduce((q, p) => q + p[0], 0) / w.length, w.reduce((q, p) => q + p[1], 0) / w.length]; });
+    pts.splice(0, pts.length, ...sm);
+  }
+  let minX = Math.min(...pts.map(p => p[0])), maxX = Math.max(...pts.map(p => p[0]));
+  let minY = Math.min(...pts.map(p => p[1])), maxY = Math.max(...pts.map(p => p[1]));
+  const pad = 24, sc = Math.min((W - 2 * pad) / ((maxX - minX) || 1), (H - 2 * pad) / ((maxY - minY) || 1));
+  const ox = (W - (maxX - minX) * sc) / 2, oy = (H - (maxY - minY) * sc) / 2;
+  const P = p => [ox + (p[0] - minX) * sc, H - (oy + (p[1] - minY) * sc)];
+  ctx.lineWidth = 2.5; ctx.lineJoin = ctx.lineCap = "round";
+  for (let i = 1; i < pts.length; i++) {         // light at start, dark at the end
+    const t = i / (pts.length - 1);
+    ctx.strokeStyle = `rgba(31,95,191,${0.25 + 0.75 * t})`;
+    ctx.beginPath(); ctx.moveTo(...P(pts[i - 1])); ctx.lineTo(...P(pts[i])); ctx.stroke();
+  }
+  const [sx, sy] = P(pts[0]); ctx.fillStyle = "#1b1b1b"; ctx.beginPath(); ctx.arc(sx, sy, 4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#6b6b66"; ctx.font = "12px system-ui"; ctx.textAlign = "left";
+  ctx.fillText(liveMode ? `recording ${samples.length}/100` : `${samples.length} samples · dot = start`, 8, 16);
+  drawAxes(samples);
+}
+function drawAxes(samples) {
+  const [ctx, W, H] = sizeCanvas($("axes"));
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#e2e2de"; ctx.beginPath(); ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2); ctx.stroke();
+  if (!samples.length) return;
+  for (let a = 0; a < 6; a++) {
+    const v = samples.map(s => s[a]), m = v.reduce((p, q) => p + q, 0) / v.length;
+    const amp = Math.max(...v.map(q => Math.abs(q - m))) || 1;
+    ctx.strokeStyle = AXIS_COLORS[a]; ctx.lineWidth = a >= 3 ? 1.6 : 1; ctx.beginPath();
+    v.forEach((q, i) => { const X = i / 99 * W, Y = H / 2 - (q - m) / amp * (H / 2 - 6); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+    ctx.stroke();
+  }
+}
+$("legend").innerHTML = AXIS_NAMES.map((n, i) => `<span style="--c:${AXIS_COLORS[i]}">${n}</span>`).join("");
+function renderTrace() {
+  if (viewId == null && live.length) return drawTrace(live, true);
+  const g = current();
+  drawTrace(g ? g.trace : null, !g);
+}
+for (const id of ["pair", "flipX", "flipY"]) $(id).onchange = () => {
+  try { localStorage.setItem("trace2_" + id, id === "pair" ? $(id).value : $(id).checked); } catch (e) {}
+  renderTrace();
+};
+try {
+  const p = localStorage.getItem("trace2_pair"); if (p) $("pair").value = p;
+  $("flipX").checked = localStorage.getItem("trace2_flipX") === "true";
+  $("flipY").checked = localStorage.getItem("trace2_flipY") === "true";
+} catch (e) {}
+
+// ---------- speed ----------
+function renderSpeed() {
+  const h = S.history, g = current(), b = S.boot || {};
+  const avg = k => h.length ? h.reduce((a, x) => a + x[k], 0) / h.length : (b["bench_" + ({ arm_us: "arm", fpga_us: "fpga", compute_us: "compute" })[k]] ?? null);
+  const rows = [["ARM Cortex-A9", "arm_us"], ["FPGA with AXI", "fpga_us"], ["FPGA compute", "compute_us"]];
+  const max = Math.max(STM32_US, ...rows.map(r => Math.max(g ? g[r[1]] : 0, avg(r[1]) || 0)), 1);
+  const bar = (label, v, last, av, cls) => `<div class="row"><span>${label}</span>
+      <div class="track"><div class="fill ${cls}" style="width:${Math.max(0.6, 100 * (v || 0) / max)}%"></div></div>
+      <span class="num">${last}</span><span class="num">${av}</span></div>`;
+  $("speedRows").innerHTML = bar("STM32F446 <span class='small muted'>180 MHz</span>", STM32_US, fmt(STM32_US, 1), fmt(STM32_US, 1), "") +
+    rows.map(([label, k], i) => bar(label, g ? g[k] : avg(k), g ? fmt(g[k], 2) : "-", fmt(avg(k), 2), i ? "win" : "")).join("");
+  const a = avg("arm_us"), f = avg("fpga_us"), c = avg("compute_us");
+  $("spTotal").textContent = a && f ? (a / f).toFixed(1) + "× faster" : "-";
+  $("spCompute").textContent = a && c ? (a / c).toFixed(1) + "× faster" : "-";
+  $("spStm").textContent = f ? (STM32_US / f).toFixed(0) + "× faster" : "-";
+  $("benchNote").textContent = (h.length ? `Average of ${h.length} gestures.` : "No gestures yet, showing the start-up benchmark.") +
+    " STM32 is a fixed value measured once on the Nucleo (96,014 cycles)." + (b.bench_arm ? ` Start-up benchmark (1000 runs): ARM ${fmt(b.bench_arm, 2)}, FPGA ${fmt(b.bench_fpga, 2)}, compute ${fmt(b.bench_compute, 2)} µs.` : "");
+}
+
+// ---------- accuracy ----------
+function renderAccuracy() {
+  const lab = S.history.filter(g => g.truth);
+  const ok = lab.filter(g => g.truth === g.shape).length;
+  $("accAll").textContent = lab.length ? Math.round(100 * ok / lab.length) + "%" : "-";
+  $("accCount").textContent = lab.length ? `${ok} of ${lab.length} right` : "Tell the page what you drew to count accuracy.";
+  $("accRows").innerHTML = SHAPES.map(s => {
+    const t = lab.filter(g => g.truth === s), r = t.filter(g => g.shape === s).length;
+    return `<div class="row"><span>${s}</span><div class="track"><div class="fill win" style="width:${t.length ? 100 * r / t.length : 0}%"></div></div><span class="num">${r}/${t.length}</span></div>`;
+  }).join("");
+  let html = "<tr><th></th>" + SHAPES.map(s => `<th>${s}</th>`).join("") + "</tr>";
+  for (const d of SHAPES) {
+    html += `<tr><th>${d}</th>` + SHAPES.map(p => {
+      const n = lab.filter(g => g.truth === d && g.shape === p).length;
+      return `<td class="${n ? (d === p ? "diag" : "off") : "muted"}">${n}</td>`;
+    }).join("") + "</tr>";
+  }
+  $("cm").innerHTML = html;
+}
+$("clearBtn").onclick = () => { if (confirm("Clear the whole history and accuracy?")) fetch("/api/clear"); };
+
+// ---------- history ----------
+function renderHistory() {
+  const shown = viewId ?? (S.history.length ? S.history[S.history.length - 1].id : null);
+  $("histCount").textContent = S.history.length ? S.history.length + " gestures · click a row to see it" : "";
+  $("hist").innerHTML = S.history.slice().reverse().map(g => `
+    <tr data-id="${g.id}" class="${g.id === shown ? "cur" : ""}"><td>${g.id}</td><td>${g.time}</td><td><b>${g.shape}</b></td>
+      <td>${g.truth ? `<span class="${g.truth === g.shape ? "pass" : "fail"}">${g.truth}</span>` : '<span class="muted">-</span>'}</td>
+      <td>${g.margin}</td><td>${fmt(g.fpga_us, 2)}</td><td>${fmt(g.compute_us, 2)}</td><td>${fmt(g.arm_us, 2)}</td>
+      <td>${g.agree ? "yes" : '<b class="fail">NO</b>'}</td></tr>`).join("");
+  for (const tr of $("hist").querySelectorAll("tr"))
+    tr.onclick = () => { const id = +tr.dataset.id; viewId = (id === S.history[S.history.length - 1].id) ? null : id; live = []; renderAll(); };
+}
+
+function renderAll() { renderConn(); renderBoot(); renderResult(); renderTrace(); renderSpeed(); renderAccuracy(); renderHistory(); }
+
+// ---------- live events from dashboard.py ----------
+const es = new EventSource("/events");
+const on = (k, f) => es.addEventListener(k, e => f(JSON.parse(e.data)));
+on("snapshot", d => { S = d; loadPorts(); renderAll(); });
+on("conn", d => { Object.assign(S, d); renderConn(); });
+on("boot", d => { S.boot = d; renderBoot(); renderSpeed(); });
+on("trace_start", () => { live = []; viewId = null; $("warn").style.display = "none"; renderTrace(); });
+on("sample", d => { live.push(d.v); if (viewId == null) drawTrace(live, true); });
+on("result", g => { S.history.push(g); live = []; viewId = null; $("warn").style.display = "none"; renderAll(); });
+on("truth", d => { const g = S.history.find(x => x.id === d.id); if (g) g.truth = d.shape; renderResult(); renderAccuracy(); renderHistory(); });
+on("cleared", () => { S.history = []; viewId = null; renderAll(); });
+on("warn", d => { $("warn").textContent = d.text; $("warn").style.display = ""; });
+es.onerror = () => { S.connected = false; S.error = "The dashboard program is not running. Start it again with run_dashboard.bat."; renderConn(); };
+es.onopen = () => { S.error = ""; renderConn(); };
+window.addEventListener("resize", renderTrace);
+renderAll();
+</script>
+</body>
+</html>

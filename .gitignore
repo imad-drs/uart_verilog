@@ -1,0 +1,13 @@
+*.vvp
+*.vcd
+t
+__pycache__/
+*.pyc
+data/
+dashboard/*.json
+dashboard/*.txt
+vivado/
+vitis_ws/
+.Xil/
+*.jou
+*.log
